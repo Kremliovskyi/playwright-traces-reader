@@ -1,8 +1,8 @@
 # playwright-traces-reader
 
-Parse [Playwright](https://playwright.dev) trace files into structured data — useful for AI agents, custom reporters, and post-run analysis tooling.
+Parse local [Playwright](https://playwright.dev) reports and traces into structured data. Use this reader when you have a report directory, a trace ZIP, or an extracted trace. To **find a report** by metadata or date, resolve a report reference, or read vault notes, use the [playwright-reports skill or API](https://github.com/Kremliovskyi/playwright-reports/blob/main/docs/agent-api.md) instead. Then pass the resolved local path to the reader. No hub is needed for local analysis.
 
-See [CLI_ARCHITECTURE.md](docs/CLI_ARCHITECTURE.md) for the future CLI and report-hub architecture overview.
+See [ARCHITECTURE.md](docs/ARCHITECTURE.md) for the parser and CLI architecture.
 See [CLI_REFERENCE.md](docs/CLI_REFERENCE.md) for the detailed CLI command reference.
 See [CLI_JSON_CONTRACTS.md](docs/CLI_JSON_CONTRACTS.md) for the versioned JSON output contracts used by the CLI.
 See [TESTING.md](docs/TESTING.md) for deterministic synthetic, real-fixture, and scheduled compatibility testing.
@@ -10,21 +10,18 @@ See [COMPATIBILITY.md](docs/COMPATIBILITY.md) for the supported trace schema and
 
 ## Features
 
-- Search a local `playwright-reports` hub for reports by metadata, date, and recency before parsing (`search-reports`, `prepare-report`)
-- Read vault analysis markdown files from the hub when reports have associated analysis notes (`vault-read`)
 - Digest every failing attempt in a report into one self-contained folder on disk — `failure.json`, extracted screenshots, the failure-moment DOM (`dom/<callId>.html`), NDJSON network/console errors (with 32 KB body spill), and a cleaned `error.md` — plus an `index.json` manifest (`failures` CLI command)
 - Digest one whole trace (any status) into a chronological step tree linked to per-action DOM, screenshots, network, and console — for deep single-test analysis (`digest` CLI command)
-- Find all unique failed tests across a report in one call — retries deduplicated, passing tests excluded, last retry selected automatically (`getFailedTestSummaries`)
-- One-call failure summary: title, error, step tree, slowest steps, API calls, issues, related-action diagnostics, and DOM snapshot at failure (`getSummary`)
+- Summarize traces with root-step failures across a report, deduplicating retries (`getFailedTestSummaries`)
+- One-call trace summary: title, error, step tree, slowest steps, network calls, issues, related-action diagnostics, and a reference to the failure DOM snapshot when available (`getSummary`)
 - Extract test steps with timings and errors (`getTestSteps`, `getTopLevelFailures`)
 - Extract API and browser network traffic with resolved request/response bodies (`getNetworkTraffic`)
 - Correlate requests and issues to nearby browser actions via related callIds
-- Group repeated failing requests and correlated issues across a report (`getReportFailurePatterns`)
 - Extract browser console, page errors, and stdio output (`getConsoleEntries`, `getTraceIssues`)
 - List and extract trace attachments (`getAttachments`, `extractAttachment`)
 - Save screenshots from screencasts for human visual inspection (`extractScreenshots`)
 - Extract full DOM snapshots (before / during / after each action) with back-reference resolution, recursive child-iframe inlining (child `<iframe>`/`<frame>` content is stitched into the parent as `srcdoc`, producing self-contained HTML), and filtering options (`getDomSnapshots`); the `dom` CLI command always writes to a file (`--output` required) and returns a lightweight confirmation on stdout
-- Merged chronological timeline of steps, screenshots, DOM snapshots, and network calls (`getTimeline`)
+- Merged timeline of steps, screenshots, DOM snapshots, and network calls (`getTimeline`)
 - Reliable unique test title for deduplication across retries (`getTestTitle`)
 - Find traces for any test by name pattern, including passed tests, with outcome filtering (`findTraces`)
 - Support for multi-test reports (many SHA1 trace entries in one `data/` directory)
@@ -41,21 +38,17 @@ npm install @andrii_kremlovskyi/playwright-traces-reader
 The package exposes a local CLI. In a repository that has the package installed, use it with `npx`:
 
 ```bash
-npx playwright-traces-reader search-reports "UAT EU" --limit 1
-npx playwright-traces-reader prepare-report <reportRef>
 npx playwright-traces-reader failures ./playwright-report ./trace-analysis
-npx playwright-traces-reader digest ./playwright-report/data/<sha1> ./trace-analysis
 npx playwright-traces-reader find-traces ./playwright-report "test name"
-npx playwright-traces-reader summary ./playwright-report/data/<sha1>
-npx playwright-traces-reader network ./playwright-report/data/<sha1>
-npx playwright-traces-reader vault-read <analysisFile>
+# Set this to a tracePath returned by find-traces:
+tracePath='/absolute/path/to/selected-trace.zip'
+npx playwright-traces-reader digest "$tracePath" ./trace-analysis --report ./playwright-report
+npx playwright-traces-reader summary "$tracePath"
+npx playwright-traces-reader network "$tracePath"
 ```
 
-Phase 1 commands:
+Available commands:
 
-- `search-reports [query]` — search a local `playwright-reports` hub by metadata/date/recency
-- `prepare-report <reportRef>` — resolve a searched report into local analysis-ready paths
-- `vault-read <filename>` — read a vault analysis markdown file from the hub (supports `--out` to save to a local file)
 - `init-skills [targetDir]` — scaffold the GitHub Copilot skill into a repository
 - `failures <reportPath> <outputDir>` — digest failing attempts into self-contained folders on disk
 - `digest <tracePath> <outputDir>` — digest one whole trace into a chronological step tree linked to DOM, screenshots, network (NDJSON), and console
@@ -73,24 +66,7 @@ Phase 1 commands:
 - `attachment <tracePath> <attachmentId>` — extract one attachment
 - `screenshots <tracePath> --out-dir <path>` — extract screenshots for human inspection
 
-Default output mode in Phase 1:
-
-- JSON is the default for CLI commands
-
-Optional output mode:
-
-- `--format text` — human-readable terminal output when explicitly requested
-
-JSON responses are versioned envelopes documented in [CLI_JSON_CONTRACTS.md](docs/CLI_JSON_CONTRACTS.md).
-
-Hub-assisted discovery details:
-
-- `search-reports` and `prepare-report` talk to a local `playwright-reports` hub.
-- Report descriptors include an `analysisFile` field (non-null when a vault `.md` file exists for that report).
-- `vault-read` retrieves vault analysis file content through the hub, bypassing workspace file access restrictions.
-- Default hub URL: `http://127.0.0.1:9333`
-- Override with `--base-url <url>` or `PLAYWRIGHT_REPORTS_BASE_URL`
-- If no report is specified by path, `reportRef`, metadata, date, or recency hint, the default local analysis target should be `./playwright-report`
+Commands return [versioned JSON](docs/CLI_JSON_CONTRACTS.md) by default. Use `--format text` for terminal output. For `dom`, the format applies to the saved file; stdout always returns a short JSON confirmation.
 
 `failures` is the primary triage command. It requires an `<outputDir>` and writes one
 self-contained folder per failed attempt (each failed retry included, no dedup) under
@@ -125,58 +101,16 @@ runs and source reports remain untouched. The limit is per invocation, so hosts
 running several reports should also bound their total preparation workload.
 This only prepares evidence; it does not invoke or change AI analysis.
 
-Each folder holds `failure.json` (title, step tree,
-slowest steps, API calls, issues, related-action diagnostics, and a DOM-snapshot
-reference at failure — ANSI escape codes stripped from step/issue messages),
-already-extracted screenshots, the Action-phase DOM at each failure anchor
-(`dom/<callId>.html`, referenced from each `screenshots[]` set so no follow-up
-`dom --near` is needed), `network-errors.ndjson` (failing requests with per-anchor
-timing and 32 KB body spill to `network-error-bodies.ndjson`), `console-errors.ndjson`,
-and `error.md` (Playwright's human-readable error — the single source of the full error
-text — with its generic `# Instructions` preamble stripped, diagnostic sections kept
-verbatim) when available. The NDJSON companions and body-spill rule are aligned with the
-`digest` command. A manifest is printed to stdout and mirrored to
-`<runDir>/index.json`. Read a failure folder directly; run `summary <tracePath>` only
-when you need extra detail for one selected failure.
+Each folder holds `failure.json` with the title, step tree, issues, action diagnostics,
+network counts, and references to the available evidence. Follow its `screenshots[]`
+and `files` fields for screenshots, failure DOM, network or console errors, and
+Playwright's `error.md` with the generic instructions removed. A manifest is printed
+to stdout and mirrored to `<runDir>/index.json`. For the five slowest steps or the
+full list of network calls for one attempt, use `summary` on that trace.
 
-`find-traces` is a discovery command for locating any test's trace — including passed tests. It matches a regex against full test titles and returns trace paths for all retries, with optional `--outcome` filtering.
+`find-traces` searches **within one local report**, including passed tests. It matches a literal, case-insensitive substring against the full test title and returns a `tracePath` for each matching attempt with a trace attachment. `--outcome` filters the test-level outcome, not the status of an individual retry.
 
-`digest` is the deep single-trace command. Unlike `failures` (which targets failure points across a report), it captures one whole test — passed, failed, or flaky — as a chronological step tree. Each leaf action with an `input@` snapshot gets one Action-phase DOM (`dom/<callId>.html`) and the nearest screenshot (`screenshots/<callId>.png`), paired 1:1. Every step links the `seq` ids of all network calls within its time window, so a parent's links are a superset of its descendants'. Network is written as chronological NDJSON (`network.ndjson`, one exchange per line, global `seq`); request and response bodies over 32 KB are spilled to the shared `network-bodies.ndjson`. Each spilled line has a `direction` and is referenced by `(seq, direction)`, with directional size and reference metadata kept in `network.ndjson` so consumers decide before reading. Console output goes to `console.ndjson`. The pretty-printed `digest.json` is the entry point and references all companion files relatively.
-
-**Agent & Workflow Optimization:** The `digest` output dramatically speeds up reasoning tasks and saves context tokens for LLM agents. Instead of feeding raw, uncompressed trace ZIPs or massive HTML strings, the agent is presented with a structured, pre-correlated step and event tree. This facilitates automated workflows such as analyzing E2E API traffic to generate custom `k6` load testing scripts, verifying API payloads, or synthesizing bug reproduction steps.
-
-Typical CLI workflow:
-
-```bash
-npx playwright-traces-reader failures ./playwright-report ./trace-analysis
-npx playwright-traces-reader summary /absolute/path/to/playwright-report/data/<sha1>
-```
-
-Trace discovery workflow:
-
-```bash
-npx playwright-traces-reader find-traces ./playwright-report "login" --outcome expected
-npx playwright-traces-reader summary <tracePath> --report ./playwright-report
-```
-
-Deep single-trace workflow:
-
-```bash
-npx playwright-traces-reader find-traces ./playwright-report "login"
-npx playwright-traces-reader digest <tracePath> ./trace-analysis --report ./playwright-report
-```
-
-Hub-assisted workflow:
-
-```bash
-npx playwright-traces-reader search-reports "UAT EU" --limit 1
-npx playwright-traces-reader prepare-report <reportRef>
-npx playwright-traces-reader failures <reportRootPath> <outputDir>
-npx playwright-traces-reader summary <tracePath>
-npx playwright-traces-reader vault-read <analysisFile>
-```
-
-Use `--format text` only when you explicitly want terminal-oriented output instead of the default JSON response.
+`digest` captures one whole attempt, passed or failed. Open `<runDir>/<folder>/digest.json` using the paths in the returned manifest. Each step links to requests that started within its time window in `network.ndjson`; leaf actions can also link to Action-phase DOM and the nearest available screenshot. Large text request and response bodies (over 32 KB) are stored in `network-bodies.ndjson`, keyed by `(seq, direction)`. Console output goes to `console.ndjson`. All companion paths are relative to `digest.json`.
 
 ## GitHub Copilot Skill
 
@@ -190,24 +124,13 @@ npx @andrii_kremlovskyi/playwright-traces-reader init-skills ./my-project
 
 This copies the skill template and its bundled `references/` into `.github/skills/analyze-playwright-traces/`. Re-running refreshes those files without removing unrelated local files. The skill uses supported `npx playwright-traces-reader ...` commands and direct artifact reads instead of temporary script generation. Separate [digest](templates/skills/analyze-playwright-traces/references/digest-output.md) and [failure output](templates/skills/analyze-playwright-traces/references/failures-output.md) contracts cover prepared output, including copied artifacts whose original trace is unavailable. Analyzer explanations and grouping remain the consuming workflow's responsibility.
 
-The template now covers local trace analysis only. Report discovery, vault notes
-and historical performance investigation are separate skills owned and installed
-by `playwright-reports` (`playwright-reports init-skills`). Refresh an existing
-trace skill with the command above to remove its old combined hub instructions.
-The `search-reports`, `prepare-report` and `vault-read` CLI commands remain
-available for backward compatibility.
-
-Like the other CLI commands, `init-skills` now returns JSON by default and supports `--format text` when a human-readable confirmation message is preferred.
+The [playwright-reports skill](https://github.com/Kremliovskyi/playwright-reports/blob/main/docs/agent-api.md#installed-skill) is installed separately and covers catalog search, vault notes, and historical performance. Re-run the reader's `init-skills` command above to refresh older copies of the trace skill.
 
 ## Library Integration
 
 The preferred interface for agents and test repositories is the CLI.
 
-Important boundary:
-
-- `playwright-traces-reader` owns parsing and analysis.
-- `playwright-reports` owns report inventory, metadata/date search, and local path resolution.
-- The hub-assisted commands reuse that external discovery boundary without turning this package into a report catalog.
+For in-process use, import the [public API](#api) and pass the same local artifacts.
 
 ## Trace Format
 
@@ -233,17 +156,19 @@ This is the data loaded by `getReportMetadata()` and used for fields such as:
 - trace attachment paths like `data/<sha1>.zip`
 - `testId`-based retry deduplication
 
-Playwright HTML reports store traces in `playwright-report/data/<sha1>/`:
+Traces are normally stored as `data/<sha1>.zip`. The reader extracts ZIPs into a [shared temporary cache](docs/CLI_REFERENCE.md#trace-zip-cache) without modifying the report. An extracted trace looks like this (files vary by producer and recorded events):
 
 ```
 <sha1>/
 ├── test.trace          ← step tree (getTestSteps / getTopLevelFailures / getSummary)
 ├── 0-trace.trace       ← browser actions, screenshots, DOM snapshots, context-options
-├── 0.network           ← network HAR entries
-└── resources/          ← binary blobs (bodies, images) addressed by SHA1
+├── 0-trace.network     ← network HAR entries (*.network)
+├── resources/          ← request/response bodies and legacy blobs
+├── screencast/         ← screencast frames in newer traces
+└── attachments/        ← attachment files in newer traces
 ```
 
-All trace files use **Newline-Delimited JSON (NDJSON)**.
+The `.trace` and `.network` event streams use **Newline-Delimited JSON (NDJSON)**.
 
 ## Quick Start
 
@@ -251,7 +176,7 @@ All trace files use **Newline-Delimited JSON (NDJSON)**.
 import { getFailedTestSummaries } from "@andrii_kremlovskyi/playwright-traces-reader";
 
 // One call — returns one TraceSummary per unique failing test.
-// Retries deduplicated; passing tests excluded; last retry selected.
+// Only root-step failures are considered; failed retries are deduplicated.
 const failures = await getFailedTestSummaries(
   "/path/to/playwright-report/data"
 );
@@ -314,9 +239,9 @@ Important distinction:
 
 Report-level helper. Returns `TraceSummary[]` — one entry per **unique** failing test:
 
-- Passing tests are skipped cheaply (no `getSummary` call).
-- Retries are deduplicated by `testId` from `report.json` when `index.html` is available, falling back to `getTestTitle()` or `ctx.traceDir`. The **last retry** (highest root step `endTime`) is used so the summary reflects the most recent execution.
-- Each returned summary has an `outcome` field (`'unexpected'` | `'skipped'` | `'flaky'` | `null`) from `report.json`, so callers can filter or group by outcome.
+- Only traces with a root-step error are summarized. Use `failures` or `writeFailureDigests()` to include failed attempts identified by report status even without a root-step error.
+- Retries are deduplicated by `testId` from `report.json` when available, falling back to `getTestTitle()` or `ctx.traceDir`. Among the failing traces, the one with the greatest failing root-step end time is selected.
+- Each returned summary has the test-level `outcome` from `report.json` (`expected`, `unexpected`, `flaky`, or `skipped`), or `null` when unavailable.
 
 **`GetFailedTestSummariesOptions`** (optional second argument):
 
@@ -358,16 +283,17 @@ Returns the full step tree from `test.trace` as `TestStep[]`. Each step has:
 | Field         | Type                 | Description                                                  |
 | ------------- | -------------------- | ------------------------------------------------------------ |
 | `callId`      | `string`             | Unique step identifier                                       |
+| `parentId`    | `string \| null`     | Parent step identifier, or `null` for a root                  |
 | `title`       | `string`             | Human-readable step name                                     |
 | `method`      | `string`             | API method if applicable                                     |
-| `startTime`   | `number`             | Unix ms timestamp                                            |
-| `endTime`     | `number \| null`     | Unix ms timestamp                                            |
-| `durationMs`  | `number \| null`     | Wall-clock duration                                          |
+| `startTime`   | `number`             | Monotonic trace time in ms                                   |
+| `endTime`     | `number \| null`     | Monotonic trace time in ms                                   |
+| `durationMs`  | `number \| null`     | Elapsed time in ms                                           |
 | `error`       | `TraceError \| null` | Error details if the step failed                             |
 | `annotations` | `StepAnnotation[]`   | Step annotations (e.g. `{ type: 'skip' }` for skipped tests) |
 | `children`    | `TestStep[]`         | Nested child steps                                           |
 
-### `getNetworkTraffic(ctx)`
+### `getNetworkTraffic(ctx, options?)`
 
 Returns `NetworkEntry[]` from all `*.network` trace files. Supports optional filters for `source`, `grep`, `method`, `status`, `failed`, `near`, and `limit`. Each entry includes:
 
@@ -386,6 +312,7 @@ Returns `NetworkEntry[]` from all `*.network` trace files. Supports optional fil
 | `responseBody`    | `string \| null`           | Resolved response body (binary → `[binary: ...]` placeholder)                            |
 | `mimeType`        | `string`                   | Response content MIME type                                                               |
 | `startedDateTime` | `string`                   | ISO 8601 request start time                                                              |
+| `monotonicTime`   | `number \| null`           | Request start on the trace clock, when recorded                                          |
 | `durationMs`      | `number`                   | Total request duration                                                                   |
 | `relatedAction`   | `RelatedActionRef \| null` | Nearest correlated browser action for this request                                       |
 
@@ -417,9 +344,9 @@ Resolves one attachment by its per-trace numeric `id`, writes it to disk, and re
 
 ### `extractScreenshots(ctx, outDir)`
 
-Writes screencast frames from all `[N]-trace.trace` files to `outDir` as numbered `.jpeg` files. Returns `Screenshot[]` with `savedPath`, `sha1`, `timestamp`, `pageId`, `width`, and `height`.
+Writes available screencast frames to `outDir` as numbered `.jpeg` or `.png` files. Returns `Screenshot[]` with `savedPath`, `file`, `sha1`, `timestamp`, `pageId`, `width`, and `height`.
 
-> **Note**: AI agents cannot read JPEG/PNG image files from disk. `extractScreenshots` is for human visual inspection only. Use `getDomSnapshots()` for AI-readable UI state.
+Use `getDomSnapshots()` for machine-readable UI state; screenshots are for visual inspection.
 
 ### `getDomSnapshots(ctx, options?)`
 
@@ -441,27 +368,27 @@ Each `DomSnapshot` contains:
 | `frameUrl`      | `string`                            | URL of the frame at snapshot time                                    |
 | `targetElement` | `string \| null`                    | `callId` of the action that targeted an element, or `null`           |
 | `viewport`      | `{ width: number; height: number }` | Viewport dimensions                                                  |
-| `timestamp`     | `number`                            | Unix ms timestamp                                                    |
+| `timestamp`     | `number`                            | Snapshot time on the trace clock, in ms                              |
 
 **`DomSnapshotOptions`** (optional second argument):
 
 | Option  | Type                              | Description                                                                          |
 | ------- | --------------------------------- | ------------------------------------------------------------------------------------ |
 | `near`  | `'last' \| string`                | `'last'` = last `limit` entries; any other string = window centred on that callId    |
-| `phase` | `'before' \| 'action' \| 'after'` | Keep only entries where this phase is populated                                      |
+| `phase` | `'before' \| 'action' \| 'after'` | Keep only the selected phase; omit actions without it                                |
 | `limit` | `number`                          | Max entries to return (default 5 with `near: 'last'`; caps from beginning otherwise) |
 
 ### `getTimeline(ctx)`
 
-Merges all event types into a single chronologically sorted `TimelineEntry[]`:
+Merges these event types into a `TimelineEntry[]` sorted by numeric timestamp:
 
 | Field       | Type                                           | Description                    |
 | ----------- | ---------------------------------------------- | ------------------------------ |
-| `timestamp` | `number`                                       | Wall-clock ms since epoch      |
+| `timestamp` | `number`                                       | Source timestamp in ms         |
 | `type`      | `'step' \| 'screenshot' \| 'dom' \| 'network'` | Event category                 |
 | `data`      | (typed union)                                  | Payload — cast based on `type` |
 
-Steps are flattened (all nesting levels). Screenshots are `ScreenshotMetadata` (no `savedPath` — no disk writes).
+Steps are flattened (all nesting levels). Screenshots are `ScreenshotMetadata` (no `savedPath` — no disk writes). Network timestamps are epoch milliseconds; the other events retain their trace clock. For step-to-request timing, use the links in `digest` rather than comparing these clocks.
 
 ### `TraceSummary`
 
@@ -482,18 +409,13 @@ The bundle returned by `getSummary()` and `getFailedTestSummaries()`:
 | `actionDiagnostics`  | `ActionDiagnosticSummary[]`                                  | Aggregated request and issue counts grouped by related browser action                                                                                                                                                                                                |
 | `failureDomSnapshot` | `FailureDomSnapshotRef \| null`                              | Lightweight metadata reference (callId, phases, timestamp, frameUrl) to the DOM snapshot closest to the failure. Use `getDomSnapshots()` or the `dom` CLI command with `--near <callId>` to retrieve full HTML. `null` for passed traces or when no snapshots exist. |
 
-### `getReportFailurePatterns(reportDataDir, options?)`
+### `writeFailureDigests(reportDataDir, outputDir, options?)`
 
-Returns `ReportFailurePatterns` for unique report-level failures, grouping:
+Writes the same per-attempt evidence folders and returns the same manifest as the `failures` CLI command. Options include `excludeSkipped` and `workers` (1–5, default 4).
 
-- repeated failing requests across traces
-- repeated correlated issues across traces
+### `writeTraceDigest(ctx, outputDir, options?)`
 
-This uses the same retry-deduplication and optional skip-filtering rules as `getFailedTestSummaries()`.
-
-### `summarizeReportFailurePatterns(selections)`
-
-Returns the same `ReportFailurePatterns` shape, but starts from already prepared `FailedTraceSelection[]` values instead of rescanning a report directory. Use this when you have already called the internal selection flow and want to avoid repeating the trace scan.
+Writes the same single-attempt digest as the `digest` CLI command. Pass a `TraceContext` from `prepareTraceDir()` and optional `reportMetadata`. The returned manifest locates the step tree at `<runDir>/<folder>/digest.json`.
 
 ### `getResourceBuffer(ctx, reference)`
 
@@ -505,6 +427,7 @@ Builds SHA1-keyed lookup maps from parsed `ReportMetadata`. Returns `ReportTrace
 
 - `outcomeByTraceSha1` — maps trace SHA1 to test outcome (`'expected'` | `'unexpected'` | `'flaky'` | `'skipped'`)
 - `testIdByTraceSha1` — maps trace SHA1 to test ID
+- `retryByTraceSha1` — maps trace SHA1 to its zero-based result index
 
 Pre-build the maps and pass them to `getSummary()` via `reportTraceMaps` when calling it in a loop to avoid redundant work.
 
@@ -516,14 +439,14 @@ Parses the `report.json` embedded inside a Playwright HTML report's `index.html`
 
 Searches a Playwright HTML report for tests matching a name pattern and returns trace paths for every matching result, including all retries.
 
-- `grep` is a case-insensitive substring matched against the full test title (file path + describe blocks + test name). Special characters in test names (brackets, quotes, parentheses, non-Latin scripts) are handled safely.
+- `grep` is a literal, case-insensitive substring matched against the report's title path and test name, joined with ` > `. The spec filename is returned separately in `file`; it is not automatically included in the search.
 - `options.outcome` optionally filters by test outcome: `'expected'`, `'unexpected'`, `'flaky'`, or `'skipped'`.
 
 Returns `FoundTrace[]` where each entry includes:
 
 | Field         | Type     | Description                              |
 | ------------- | -------- | ---------------------------------------- |
-| `testTitle`   | `string` | Full test title (path + describe + name) |
+| `testTitle`   | `string` | Report title path plus test name         |
 | `testId`      | `string` | Unique test identifier                   |
 | `projectName` | `string` | Playwright project name                  |
 | `file`        | `string` | Test file path                           |
@@ -534,7 +457,7 @@ Returns `FoundTrace[]` where each entry includes:
 
 ### `readNdjson<T>(filePath)`
 
-Low-level async generator that streams and parses an NDJSON file line by line. Silently skips malformed lines.
+Low-level async generator that streams an NDJSON file line by line. Blank lines are ignored; malformed JSON throws `NdjsonParseError` with the file path and one-based line number.
 
 ## License
 

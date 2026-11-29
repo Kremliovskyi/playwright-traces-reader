@@ -16,9 +16,7 @@ This document describes the current architecture of `playwright-traces-reader` a
 - high-level extraction and summarization APIs over those artifacts
 - a local CLI for humans, agents, and automation
 
-It does not own report inventory, metadata persistence, remote storage access, or historical report catalog behavior. Those concerns belong outside this package.
-
-It can, however, query an external local `playwright-reports` hub for thin discovery and preparation steps before parsing begins. It can also read vault analysis markdown files from the hub when reports have associated notes. That does not make this package the source of truth for report search or vault storage; it remains a consumer of that external catalog.
+The reader does not contact a report hub. Catalog search, resolution of report references, and vault notes belong to [playwright-reports](https://github.com/Kremliovskyi/playwright-reports/blob/main/docs/agent-api.md). The handoff to the reader is a local filesystem path.
 
 ## Supported Inputs
 
@@ -69,7 +67,7 @@ src/
   index.ts              public exports
   cli.ts                command-line entry point
   cli/
-    helpers.ts          CLI path resolution, report-hub helpers, and shared utilities
+    helpers.ts          CLI path resolution, argument validation, and skill scaffolding
     formatters.ts       human-readable text output formatters
     json.ts             versioned JSON command envelopes
 docs/
@@ -234,8 +232,6 @@ The CLI is now a real analysis interface, not just a scaffolding helper.
 
 Command surface:
 
-- `search-reports [query]`
-- `prepare-report <reportRef>`
 - `init-skills [targetDir]`
 - `failures <reportPath> <outputDir>`
 - `digest <tracePath> <outputDir>`
@@ -260,14 +256,13 @@ Output modes:
 
 Supporting pieces:
 
-- `helpers.ts` resolves report/data paths, loads report metadata for trace commands, validates integers, talks to the local report hub for `search-reports` and `prepare-report`, and scaffolds the skill.
+- `helpers.ts` resolves report/data paths, loads local report metadata for trace commands, validates integers, and scaffolds the skill.
 - `formatters.ts` contains the text renderers so command handlers remain thin.
 - `json.ts` defines stable versioned JSON envelopes for each command.
 
 Current CLI contract choices:
 
 - JSON is the default output mode for all commands.
-- `search-reports` and `prepare-report` are discovery commands that stop at local path resolution.
 - `failures` writes one self-contained folder per failed attempt into a timestamped run directory and returns a compact manifest on stdout. Each folder bundles `failure.json`, screenshots and the Action-phase DOM at each failure anchor, NDJSON network/console errors (`network-errors.ndjson` + optional `network-error-bodies.ndjson`, `console-errors.ndjson`), and Playwright's `error.md`. Request and response bodies over 32 KB share the bodies file and are keyed by `(seq, direction)`; the NDJSON formats and spill rule match the `digest` command.
 - `digest` writes one self-contained folder for a single trace (any status) into a timestamped run directory and returns a compact manifest on stdout. The folder bundles `digest.json` (the chronological step tree with per-step artifact links), per-leaf-action DOM and screenshots paired 1:1, chronological `network.ndjson` (+ optional `network-bodies.ndjson` for spilled large bodies), and `console.ndjson`. Network is linked to steps by `monotonicTime` window.
 - `summary` remains the full deep-inspection payload for one trace, including issues and action diagnostics. The `failureDomSnapshot` field is a lightweight metadata reference (callId, phases, timestamp, frameUrl) rather than full HTML, keeping the JSON payload small.
@@ -275,27 +270,6 @@ Current CLI contract choices:
 - `network` is the listing surface for discovering per-trace `requestId` values later consumed by `request`.
 - `attachments` is the listing surface for discovering per-trace `attachmentId` values later consumed by `attachment`.
 - `find-traces` is a lightweight metadata-only discovery command. It reads report metadata from `index.html`, matches tests by literal case-insensitive substring, and returns trace paths without opening any trace files. It supports `--outcome` filtering and returns all retries for matched tests.
-
-### Report-hub discovery flow
-
-The new discovery commands create a thin integration layer with `playwright-reports`:
-
-```text
-metadata/date/recency query
-  -> search-reports
-  -> local playwright-reports hub
-  -> reportRef
-  -> prepare-report
-  -> reportRootPath/reportDataPath
-  -> failures/summary/network/dom/timeline
-```
-
-Important boundary rules:
-
-- The hub owns search semantics such as metadata matching and date filtering.
-- This package treats `reportRef` as opaque.
-- After `prepare-report`, all subsequent analysis goes back to purely local artifact parsing.
-- If the hub is unavailable, the CLI fails fast with an explicit unreachable-hub message.
 
 ## Current Command Flow
 
@@ -418,7 +392,7 @@ Important behavior:
 
 - The grep input is always escaped as a literal substring. Users can paste any fragment from a test name — brackets (`[UAT EU - 3/30]`), parentheses (`(mocked vendor)`), quotes (`"none of the above"`), dots, pipes, and non-Latin scripts (Cyrillic, CJK, Arabic, Korean, emoji) all match correctly without manual escaping.
 - Unicode case folding is enabled so `Straße` matches `straße` and vice versa.
-- Per-result pass/fail status is not available from the HTML report metadata. The test-level `outcome` field is provided instead (`expected` = all retries passed, `unexpected` = all failed, `flaky` = mixed).
+- `find-traces` returns the test-level `outcome`, not the per-attempt `status`. An `expected` outcome can include an expected failure.
 - Results without a trace attachment (e.g. skipped tests with no execution) are excluded.
 - `findTraces()` does not open or extract any trace directories — it operates purely on report metadata, making it lightweight even for large reports.
 
@@ -433,16 +407,6 @@ trace dir or trace zip
   -> detailed single-item payload or extracted artifact
 ```
 
-### Hub-assisted report analysis
-
-```text
-search-reports
-  -> external report hub search
-  -> prepare-report
-  -> local report root/data path
-  -> standard local parser commands
-```
-
 ## Design Constraints
 
 The current architecture follows these constraints:
@@ -452,8 +416,6 @@ The current architecture follows these constraints:
 3. Keep report metadata handling optional so single-trace analysis still works without `index.html`.
 4. Keep test coverage self-contained so the package does not rely on external fixture repositories.
 5. Keep the public library usable independently of the CLI.
-
-The CLI may depend on an external local hub for discovery, but the parser and library layers do not.
 
 ## Relationship To Future Hub Work
 

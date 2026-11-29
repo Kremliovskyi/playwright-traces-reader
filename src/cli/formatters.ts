@@ -14,7 +14,6 @@ import type {
 } from '../index';
 import type { FailuresCommandJson } from './json';
 import type { DigestCommandJson } from './json';
-import type { HubReportDescriptor } from './helpers';
 
 export type OutputFormat = 'text' | 'json';
 
@@ -29,39 +28,6 @@ export function emitOutput(io: { stdout: (text: string) => void }, format: Outpu
 
 export function formatInitSkillsText(skillPath: string): string {
   return `Skill scaffolded at ${skillPath}`;
-}
-
-export function formatSearchReportsText(reports: HubReportDescriptor[]): string {
-  if (reports.length === 0) return 'No reports matched the search.';
-
-  return reports.map((report, index) => {
-    const analysisTag = report.analysisFile ? ' [analysis]' : '';
-    return [
-      `${index + 1}. ${report.createdAt} [${report.scope}]${analysisTag} ${report.id}`,
-      `   Metadata: ${report.metadata || '-'}`,
-      `   Report ref: ${report.reportRef}`,
-      `   Report root: ${report.reportRootPath || '-'}`,
-      `   Data dir: ${report.reportDataPath || '-'}`,
-    ].join('\n');
-  }).join('\n\n');
-}
-
-export function formatPrepareReportText(report: HubReportDescriptor, mode: string): string {
-  return [
-    `Prepared ${report.id} [${report.scope}]`,
-    `Mode: ${mode}`,
-    `Report ref: ${report.reportRef}`,
-    `Report root: ${report.reportRootPath || '-'}`,
-    `Data dir: ${report.reportDataPath || '-'}`,
-  ].join('\n');
-}
-
-export function formatVaultReadText(content: string): string {
-  return content;
-}
-
-export function formatVaultReadSavedText(filename: string, savedPath: string): string {
-  return `Vault file "${filename}" saved to ${savedPath}`;
 }
 
 export function formatFailuresText(manifest: FailuresCommandJson): string {

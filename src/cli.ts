@@ -21,22 +21,16 @@ import { validateFailureWorkers, writeFailureDigests } from './failureDigest';
 import { writeTraceDigest } from './digestTrace';
 import {
   copySkillTemplate,
-  DEFAULT_REPORTS_HUB_BASE_URL,
   loadReportMetadataForTrace,
   parsePositiveInteger,
-  prepareReportViaHub,
-  readVaultViaHub,
   resolveReportDataDir,
-  searchReportsViaHub,
 } from './cli/helpers';
 import {
   emitOutput,
   formatAttachmentText,
   formatAttachmentsText,
   formatConsoleText,
-  formatPrepareReportText,
   formatRequestText,
-  formatSearchReportsText,
   formatDigestText,
   formatDomSnapshotsText,
   formatErrorsText,
@@ -49,18 +43,14 @@ import {
   formatStepsText,
   formatSummaryText,
   formatTimelineText,
-  formatVaultReadText,
-  formatVaultReadSavedText,
   type OutputFormat,
 } from './cli/formatters';
 import {
   createInitSkillsCommandJson,
-  createPrepareReportCommandJson,
   createAttachmentCommandJson,
   createAttachmentsCommandJson,
   createConsoleCommandJson,
   createRequestCommandJson,
-  createSearchReportsCommandJson,
   createDomCommandJson,
   createDomConfirmationJson,
   createErrorsCommandJson,
@@ -71,7 +61,6 @@ import {
   createStepsCommandJson,
   createSummaryCommandJson,
   createTimelineCommandJson,
-  createVaultReadCommandJson,
 } from './cli/json';
 import type { DomSnapshotOptions } from './index';
 import { startTraceCacheSession } from './traceCache';
@@ -112,7 +101,7 @@ function buildProgram(io: CliIo): Command {
   const program = new Command();
   program
     .name('playwright-traces-reader')
-    .description('CLI for analyzing Playwright reports and traces')
+    .description('CLI for analyzing local Playwright reports and traces')
     .showHelpAfterError()
     .configureOutput({
       writeOut: text => io.stdout(text),
@@ -127,83 +116,6 @@ function buildProgram(io: CliIo): Command {
     .action(async (targetDir: string | undefined, options: { format: OutputFormat }) => {
       const destPath = await copySkillTemplate(targetDir ?? process.cwd());
       emitOutput(io, options.format, createInitSkillsCommandJson(destPath), formatInitSkillsText(destPath));
-    });
-
-  program
-    .command('search-reports [query]')
-    .description('Search Playwright reports through a local playwright-reports hub and return report references plus local artifact paths')
-    .option('-f, --format <format>', 'Output format: json or text', parseFormat, 'json')
-    .option('--scope <scope>', 'Filter by scope: current or archive')
-    .option('--range-start <date>', 'Start date filter (YYYY-MM-DD)')
-    .option('--range-end <date>', 'End date filter (YYYY-MM-DD)')
-    .option('--selected-dates <dates>', 'Comma-separated specific dates (YYYY-MM-DD,YYYY-MM-DD)')
-    .option('-n, --limit <count>', 'Maximum number of reports to return', parsePositiveInteger)
-    .option('--base-url <url>', 'Base URL for the playwright-reports hub', DEFAULT_REPORTS_HUB_BASE_URL)
-    .action(async (
-      query: string | undefined,
-      options: {
-        format: OutputFormat;
-        scope?: 'current' | 'archive';
-        rangeStart?: string;
-        rangeEnd?: string;
-        selectedDates?: string;
-        limit?: number;
-        baseUrl: string;
-      },
-    ) => {
-      if (options.scope && !['current', 'archive'].includes(options.scope)) {
-        throw new Error(`Invalid scope: ${options.scope}. Expected current or archive.`);
-      }
-
-      const selectedDates = options.selectedDates
-        ? options.selectedDates.split(',').map(value => value.trim()).filter(Boolean)
-        : undefined;
-      const searchOptions: Parameters<typeof searchReportsViaHub>[0] = {
-        baseUrl: options.baseUrl,
-      };
-
-      if (query !== undefined) searchOptions.query = query;
-      if (options.scope !== undefined) searchOptions.scope = options.scope;
-      if (options.rangeStart !== undefined) searchOptions.rangeStart = options.rangeStart;
-      if (options.rangeEnd !== undefined) searchOptions.rangeEnd = options.rangeEnd;
-      if (selectedDates !== undefined) searchOptions.selectedDates = selectedDates;
-      if (options.limit !== undefined) searchOptions.limit = options.limit;
-
-      const response = await searchReportsViaHub(searchOptions);
-
-      emitOutput(io, options.format, createSearchReportsCommandJson(response.reports), formatSearchReportsText(response.reports));
-    });
-
-  program
-    .command('prepare-report <reportRef>')
-    .description('Resolve a report reference from playwright-reports into a local analysis-ready path descriptor')
-    .option('-f, --format <format>', 'Output format: json or text', parseFormat, 'json')
-    .option('--base-url <url>', 'Base URL for the playwright-reports hub', DEFAULT_REPORTS_HUB_BASE_URL)
-    .action(async (reportRef: string, options: { format: OutputFormat; baseUrl: string }) => {
-      const response = await prepareReportViaHub(options.baseUrl, reportRef);
-      emitOutput(
-        io,
-        options.format,
-        createPrepareReportCommandJson(response.report, response.mode),
-        formatPrepareReportText(response.report, response.mode),
-      );
-    });
-
-  program
-    .command('vault-read <filename>')
-    .description('Read a vault analysis markdown file from the playwright-reports hub')
-    .option('-f, --format <format>', 'Output format: json or text', parseFormat, 'text')
-    .option('--base-url <url>', 'Base URL for the playwright-reports hub', DEFAULT_REPORTS_HUB_BASE_URL)
-    .option('-o, --out <path>', 'Write content to a file instead of stdout')
-    .action(async (filename: string, options: { format: OutputFormat; baseUrl: string; out?: string }) => {
-      const content = await readVaultViaHub(options.baseUrl, filename);
-      if (options.out) {
-        const savedPath = path.resolve(options.out);
-        await fs.promises.writeFile(savedPath, content, 'utf-8');
-        emitOutput(io, options.format, createVaultReadCommandJson(filename, content, savedPath), formatVaultReadSavedText(filename, savedPath));
-      } else {
-        emitOutput(io, options.format, createVaultReadCommandJson(filename, content), formatVaultReadText(content));
-      }
     });
 
   program

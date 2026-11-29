@@ -14,7 +14,6 @@ import type {
   TimelineEntry,
   TraceSummary,
 } from '../index';
-import type { HubReportDescriptor } from './helpers';
 
 export const CLI_JSON_SCHEMA_VERSION = 2 as const;
 
@@ -133,22 +132,6 @@ export interface InitSkillsCommandJson {
   schemaVersion: typeof CLI_JSON_SCHEMA_VERSION;
   command: 'init-skills';
   skillPath: string;
-}
-
-export interface SearchReportsCommandJson {
-  schemaVersion: typeof CLI_JSON_SCHEMA_VERSION;
-  command: 'search-reports';
-  totalCount: number;
-  reports: HubReportDescriptor[];
-}
-
-export interface PrepareReportCommandJson {
-  schemaVersion: typeof CLI_JSON_SCHEMA_VERSION;
-  command: 'prepare-report';
-  mode: string;
-  report: HubReportDescriptor;
-  reportRootPath: string | null;
-  reportDataPath: string | null;
 }
 
 export interface FailuresCommandJson {
@@ -371,18 +354,8 @@ export interface FindTracesCommandJson {
   traces: FoundTrace[];
 }
 
-export interface VaultReadCommandJson {
-  schemaVersion: typeof CLI_JSON_SCHEMA_VERSION;
-  command: 'vault-read';
-  filename: string;
-  content: string;
-  savedPath: string | null;
-}
-
 export type CliCommandJson =
   | InitSkillsCommandJson
-  | SearchReportsCommandJson
-  | PrepareReportCommandJson
   | FailuresCommandJson
   | SummaryCommandJson
   | DigestCommandJson
@@ -398,34 +371,13 @@ export type CliCommandJson =
   | DomConfirmationJson
   | TimelineCommandJson
   | ScreenshotsCommandJson
-  | FindTracesCommandJson
-  | VaultReadCommandJson;
+  | FindTracesCommandJson;
 
 export function createInitSkillsCommandJson(skillPath: string): InitSkillsCommandJson {
   return {
     schemaVersion: CLI_JSON_SCHEMA_VERSION,
     command: 'init-skills',
     skillPath,
-  };
-}
-
-export function createSearchReportsCommandJson(reports: HubReportDescriptor[]): SearchReportsCommandJson {
-  return {
-    schemaVersion: CLI_JSON_SCHEMA_VERSION,
-    command: 'search-reports',
-    totalCount: reports.length,
-    reports,
-  };
-}
-
-export function createPrepareReportCommandJson(report: HubReportDescriptor, mode: string): PrepareReportCommandJson {
-  return {
-    schemaVersion: CLI_JSON_SCHEMA_VERSION,
-    command: 'prepare-report',
-    mode,
-    report,
-    reportRootPath: report.reportRootPath,
-    reportDataPath: report.reportDataPath,
   };
 }
 
@@ -566,15 +518,5 @@ export function createFindTracesCommandJson(traces: FoundTrace[]): FindTracesCom
     command: 'find-traces',
     count: traces.length,
     traces,
-  };
-}
-
-export function createVaultReadCommandJson(filename: string, content: string, savedPath?: string): VaultReadCommandJson {
-  return {
-    schemaVersion: CLI_JSON_SCHEMA_VERSION,
-    command: 'vault-read',
-    filename,
-    content,
-    savedPath: savedPath ?? null,
   };
 }

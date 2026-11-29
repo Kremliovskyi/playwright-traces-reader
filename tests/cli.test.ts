@@ -48,6 +48,12 @@ describe("playwright-traces-reader CLI", () => {
     await cleanupSyntheticReportFixture(fixture);
   });
 
+  test.each(["search-reports", "prepare-report", "vault-read"])("rejects removed hub command %s", async (command) => {
+    const { exitCode, stderr } = await execCli([command]);
+    expect(exitCode).toBe(1);
+    expect(stderr).toContain(`unknown command '${command}'`);
+  });
+
   test("failures command writes one folder per failed attempt with a manifest", async () => {
     const outDir = await fs.promises.mkdtemp(
       path.join(os.tmpdir(), "pw-failures-out-")
@@ -873,7 +879,7 @@ describe("playwright-traces-reader CLI", () => {
         "utf8"
       );
       expect(skill).toContain("name: analyze-playwright-traces");
-      expect(skill).toContain("analyze-playwright-trends");
+      expect(skill).toContain("`playwright-reports` skill");
       expect(skill).not.toContain(
         "npx playwright-traces-reader search-reports"
       );

@@ -10,6 +10,7 @@ The CLI is intended to be the default interface for agents and for direct use in
 - JSON is the default response format for CLI commands.
 - Use `--format text` only when a direct terminal-style summary is preferable.
 - Inputs must be local artifacts: report root, `data/` directory, trace directory, or trace zip.
+- For catalog search, report reference resolution, and vault notes, use [playwright-reports](https://github.com/Kremliovskyi/playwright-reports/blob/main/docs/agent-api.md). Pass the resolved local path to this CLI.
 
 ## Installation
 
@@ -45,9 +46,6 @@ See [Trace ZIP materialization cache](ARCHITECTURE.md#trace-zip-materialization-
 | Command | Scope | Purpose |
 |---|---|---|
 | `init-skills` | repo | Scaffold the Copilot skill |
-| `search-reports` | hub | Search reports through a local playwright-reports hub |
-| `prepare-report` | hub | Resolve one hub report reference into a local path |
-| `vault-read` | hub | Read a vault analysis markdown file from the hub |
 | `failures` | report | Digest failing tests into per-failure folders under an output directory |
 | `find-traces` | report | Find trace paths for tests matching a name pattern |
 | `summary` | trace | Return one complete summary for a single trace |
@@ -116,79 +114,6 @@ npx playwright-traces-reader init-skills
 npx playwright-traces-reader init-skills ../my-project
 npx playwright-traces-reader init-skills ../my-project --format text
 ```
-
-## `search-reports`
-
-Searches reports through a local `playwright-reports` hub.
-
-Usage:
-
-```bash
-npx playwright-traces-reader search-reports [query] [--scope current|archive] [--range-start <date>] [--range-end <date>] [--selected-dates <dates>] [--limit <count>] [--base-url <url>] [--format json|text]
-```
-
-Examples:
-
-```bash
-npx playwright-traces-reader search-reports "UAT EU" --limit 1
-npx playwright-traces-reader search-reports smoke --scope archive --limit 5 --format text
-```
-
-Behavior:
-
-- uses the local hub search contract
-- returns a stable `reportRef` plus local artifact paths when available
-- does not parse traces by itself
-
-## `prepare-report`
-
-Resolves one `reportRef` from the hub into a local analysis-ready path descriptor.
-
-Usage:
-
-```bash
-npx playwright-traces-reader prepare-report <reportRef> [--base-url <url>] [--format json|text]
-```
-
-Examples:
-
-```bash
-npx playwright-traces-reader prepare-report <reportRef>
-npx playwright-traces-reader prepare-report <reportRef> --format text
-```
-
-Behavior:
-
-- resolves one selected report through the hub
-- returns local `reportRootPath` and `reportDataPath` when available
-- intended to be followed by traditional parser commands like `failures`, `summary`, `network`, `dom`, or `timeline`
-
-## `vault-read`
-
-Reads a vault analysis markdown file from the `playwright-reports` hub.
-
-Usage:
-
-```bash
-npx playwright-traces-reader vault-read <filename> [--base-url <url>] [--format json|text] [--out <path>]
-```
-
-Examples:
-
-```bash
-npx playwright-traces-reader vault-read my-report-name
-npx playwright-traces-reader vault-read my-report-name --format json
-npx playwright-traces-reader vault-read my-report-name --out ./tmp/analysis.md
-```
-
-Behavior:
-
-- retrieves the raw markdown content of a vault `.md` file through the hub
-- the `filename` argument is the vault name without the `.md` extension (matches the report `id`)
-- default output format is `text` (raw markdown to stdout); use `--format json` for envelope output
-- `--out <path>` writes content to a file instead of stdout, useful for large files or when subsequent `read_file` access is needed
-- discovery: use `search-reports` first — the `analysisFile` field in each report descriptor indicates whether a vault file exists
-- agents should use this command instead of `read_file` since vault files typically live outside the IDE workspace
 
 ## `failures`
 
@@ -277,7 +202,7 @@ Accepted inputs:
 
 Arguments:
 
-- `<grep>` is a case-insensitive substring matched against the full test title (file path + describe blocks + test name). Special characters in test names are handled safely — you can paste any fragment directly.
+- `<grep>` is a literal, case-insensitive substring matched against the report's title path and test name, joined with ` > `. The spec filename is returned separately in `file`.
 
 Options:
 

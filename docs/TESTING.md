@@ -13,7 +13,7 @@ npm test
 The test command builds the package first so CLI and worker tests exercise the
 same compiled entry points shipped to consumers. These tests generate synthetic
 reports with fixed timestamps and identifiers. They cover parser edge cases, all
-CLI argument and filter behavior, report-hub HTTP contracts, malformed NDJSON,
+CLI argument and filter behavior, malformed NDJSON,
 future trace versions, missing resources, and ZIP extraction freshness.
 
 `tests/failureDigest.test.ts` exercises early passed-attempt filtering against
