@@ -4,7 +4,7 @@ The trace compatibility suite is deterministic and does not use AI. It has three
 
 Use Node.js 20 or newer for development tests; the pinned Playwright 1.63.0 producer requires it. CI uses Node.js 22.
 
-Jest 30.3 depends on `glob` 10, which has no release fixing [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4). The npm override replaces only that major, leaving the coverage tool's `glob` 7 unchanged. Remove the override when Jest accepts a patched version directly.
+Jest 30.3 depends on `glob` 10, which has no release fixing [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4). The override selector matches both the requested major and the exact patched version in the lockfile so `npm ci` on npm 10 accepts the replacement. Keep the replacement in the selector when updating it; the coverage tool's `glob` 7 must stay outside the override. Remove the override when Jest accepts a patched version directly.
 
 ## Fast tests
 
